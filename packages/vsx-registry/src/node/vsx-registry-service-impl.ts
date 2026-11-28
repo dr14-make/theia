@@ -14,15 +14,15 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { LanguageInfo } from '@theia/core/lib/common/i18n/localization';
 import { RequestContext, RequestService } from '@theia/core/shared/@theia/request';
 import { OVSXApiFilterProvider } from '@theia/ovsx-client';
 import { VSXExtensionRaw, VSXQueryOptions, VSXQueryResult, VSXSearchOptions, VSXSearchResult } from '@theia/ovsx-client/lib/ovsx-types';
-import { OVSXClientProvider } from '../common/ovsx-client-provider';
-import { VSXEnvironment } from '../common/vsx-environment';
-import { VSXRegistryService } from '../common/vsx-registry-service';
+import { OVSXClientProvider } from '../common/ovsx-client-provider.js';
+import { VSXEnvironment } from '../common/vsx-environment.js';
+import { VSXRegistryService } from '../common/vsx-registry-service.js';
 
 @injectable()
 export class VSXRegistryServiceImpl implements VSXRegistryService {
@@ -39,7 +39,7 @@ export class VSXRegistryServiceImpl implements VSXRegistryService {
     @inject(VSXEnvironment)
     protected readonly vsxEnvironment: VSXEnvironment;
 
-    @inject(ILogger)
+    @inject(ILogger) @named('vsx-registry:VSXRegistryServiceImpl')
     protected readonly logger: ILogger;
 
     async search(searchOptions?: VSXSearchOptions): Promise<VSXSearchResult> {

@@ -17,9 +17,9 @@
 import { injectable, inject, named } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core/lib/common';
 import { TerminalProcess, ProcessManager } from '@theia/process/lib/node';
-import { terminalsPath } from '../common/terminal-protocol';
+import { terminalsPath } from '../common/terminal-protocol.js';
 import { MessagingService } from '@theia/core/lib/node/messaging/messaging-service';
-import { StringBufferingStream } from './buffering-stream';
+import { StringBufferingStream } from './buffering-stream.js';
 
 @injectable()
 export class TerminalBackendContribution implements MessagingService.Contribution {
@@ -28,7 +28,7 @@ export class TerminalBackendContribution implements MessagingService.Contributio
     @inject(ProcessManager)
     protected readonly processManager: ProcessManager;
 
-    @inject(ILogger) @named('terminal')
+    @inject(ILogger) @named('terminal:TerminalBackendContribution')
     protected readonly logger: ILogger;
 
     configure(service: MessagingService): void {

@@ -15,12 +15,14 @@
 // *****************************************************************************
 
 import * as path from 'path';
-import { inject, injectable } from '@theia/core/shared/inversify';
-import { PluginDeployerResolverContext, PluginIdentifiers } from '@theia/plugin-ext';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
+import { DuplicateExtensionError, PluginDeployerResolverContext, PluginIdentifiers } from '@theia/plugin-ext';
 import { LocalPluginDeployerResolver } from '@theia/plugin-ext/lib/main/node/resolvers/local-plugin-deployer-resolver';
-import { PluginVSCodeEnvironment } from '../common/plugin-vscode-environment';
-import { isVSCodePluginFile } from './plugin-vscode-file-handler';
-import { existsInDeploymentDir, unpackToDeploymentDir, extractExtensionIdentityFromVsix } from './plugin-vscode-utils';
+import { PluginVSCodeEnvironment } from '../common/plugin-vscode-environment.js';
+import { isVSCodePluginFile } from './plugin-vscode-file-handler.js';
+import { existsInDeploymentDir, unpackToDeploymentDir, extractExtensionIdentityFromVsix } from './plugin-vscode-utils.js';
+import { ILogger } from '@theia/core';
+import { ArchiveExtractor } from '@theia/filesystem/lib/node/archive/archive-extractor';
 
 @injectable()
 export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerResolver {
@@ -28,6 +30,12 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
     static FILE_EXTENSION = '.vsix';
 
     @inject(PluginVSCodeEnvironment) protected readonly environment: PluginVSCodeEnvironment;
+
+    @inject(ILogger) @named('plugin-ext-vscode:LocalVSIXFilePluginDeployerResolver')
+    protected override readonly logger: ILogger;
+
+    @inject(ArchiveExtractor)
+    protected readonly archiveExtractor: ArchiveExtractor;
 
     protected get supportedScheme(): string {
         return LocalVSIXFilePluginDeployerResolver.LOCAL_FILE;
@@ -41,20 +49,20 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
         // Extract the true extension identity from the VSIX package.json
         // This prevents duplicate installations when the same extension is installed from VSIX files with different filenames
         // See: https://github.com/eclipse-theia/theia/issues/16845
-        const components = await extractExtensionIdentityFromVsix(localPath);
+        const components = await extractExtensionIdentityFromVsix(localPath, this.archiveExtractor);
 
         if (!components) {
             // Fallback to filename-based ID if package.json cannot be read
             // This maintains backward compatibility for edge cases
             const fallbackId = path.basename(localPath, LocalVSIXFilePluginDeployerResolver.FILE_EXTENSION);
-            console.warn(`[${pluginResolverContext.getOriginId()}]: Could not read extension identity from VSIX, falling back to filename: ${fallbackId}`);
+            this.logger.warn(`[${pluginResolverContext.getOriginId()}]: Could not read extension identity from VSIX, falling back to filename: ${fallbackId}`);
 
             if (await existsInDeploymentDir(this.environment, fallbackId)) {
-                console.log(`[${pluginResolverContext.getOriginId()}]: Target dir already exists in plugin deployment dir`);
+                this.logger.info(`[${pluginResolverContext.getOriginId()}]: Target dir already exists in plugin deployment dir`);
                 return;
             }
 
-            const fallbackDeploymentDir = await unpackToDeploymentDir(this.environment, localPath, fallbackId);
+            const fallbackDeploymentDir = await unpackToDeploymentDir(this.environment, localPath, fallbackId, this.archiveExtractor);
             pluginResolverContext.addPlugin(fallbackId, fallbackDeploymentDir);
             return;
         }
@@ -64,14 +72,10 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
         // Check if the deployment directory already exists on disk
         if (await existsInDeploymentDir(this.environment, versionedId)) {
             const unversionedId = PluginIdentifiers.componentsToUnversionedId(components);
-            const error = new Error(
-                `Extension ${unversionedId} is already installed (version: ${components.version}).`
-            );
-            error.name = 'DuplicateExtensionError';
-            throw error;
+            throw DuplicateExtensionError.create(`Extension ${unversionedId} is already installed (version: ${components.version}).`);
         }
 
-        const extensionDeploymentDir = await unpackToDeploymentDir(this.environment, localPath, versionedId);
+        const extensionDeploymentDir = await unpackToDeploymentDir(this.environment, localPath, versionedId, this.archiveExtractor);
         pluginResolverContext.addPlugin(versionedId, extensionDeploymentDir);
     }
 }

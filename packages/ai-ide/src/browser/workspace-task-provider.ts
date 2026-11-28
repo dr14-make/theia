@@ -20,8 +20,8 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import { TaskService } from '@theia/task/lib/browser/task-service';
 import { TaskConfiguration, TaskScope } from '@theia/task/lib/common/task-protocol';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
-import { LIST_TASKS_FUNCTION_ID, RUN_TASK_FUNCTION_ID } from '../common/workspace-functions';
-import { WorkspaceFunctionScope } from './workspace-functions';
+import { LIST_TASKS_FUNCTION_ID, RUN_TASK_FUNCTION_ID } from '../common/workspace-functions.js';
+import { WorkspaceFunctionScope } from './workspace-functions.js';
 
 import URI from '@theia/core/lib/common/uri';
 
@@ -153,6 +153,8 @@ export class TaskRunnerProvider implements ToolProvider {
                 '(e.g., "npm: build"), test tasks (e.g., "npm: test"), and lint tasks (e.g., "npm: lint"). ' +
                 'If the task fails, the error output is included in the response. Tasks may take significant ' +
                 'time to complete (builds can take minutes). The operation can be cancelled by the user. ' +
+                'Because it blocks until the task ends, do NOT use it for long-running processes (dev servers, watch tasks, ' +
+                'applications under test) - use runLaunchConfiguration for those. ' +
                 'If multiple tasks share the same label, specify the workspaceRoot parameter to disambiguate. ' +
                 'Do NOT use this for tasks you haven\'t discovered via listTasks first.',
             parameters: {

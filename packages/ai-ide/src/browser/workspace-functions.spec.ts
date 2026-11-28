@@ -20,7 +20,7 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
-import { CancellationTokenSource, OS, PreferenceService } from '@theia/core';
+import { CancellationTokenSource, OS, PreferenceService, ILogger } from '@theia/core';
 import {
     AccessibleRootContribution,
     GetWorkspaceDirectoryStructure,
@@ -29,7 +29,7 @@ import {
     FileDiagnosticProvider,
     WorkspaceFunctionScope,
     FindFilesByPattern
-} from './workspace-functions';
+} from './workspace-functions.js';
 import { bindRootContributionProvider } from '@theia/core/lib/common/contribution-provider';
 import { AiConfigurationService, ToolInvocationContext } from '@theia/ai-core';
 import { Container } from '@theia/core/shared/inversify';
@@ -43,6 +43,8 @@ import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-mo
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { FileSearchService } from '@theia/file-search/lib/common/file-search-service';
 import { Minimatch } from 'minimatch';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { withWorkspaceServiceDefaults } from '@theia/workspace/lib/browser/test/with-workspace-service-defaults';
 
 const makeFileSearchService = (
     impl?: (searchPattern: string, options: FileSearchService.Options) => Promise<string[]>
@@ -143,7 +145,7 @@ describe('Workspace Functions Cancellation Tests', () => {
         } as unknown as FileService;
 
         const mockPreferenceService = {
-            get: <T>(_path: string, defaultValue: T) => defaultValue
+            get: <T>(_path: string, options?: { fallback?: T }) => options?.fallback
         };
 
         const mockMonacoWorkspace = {
@@ -166,7 +168,8 @@ describe('Workspace Functions Cancellation Tests', () => {
         } as unknown as MonacoTextModelService;
 
         // Register mocks in the container
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -284,14 +287,15 @@ describe('FileContentFunction.getArgumentsShortLabel', () => {
         } as unknown as FileService;
 
         const mockPreferenceService = {
-            get: <T>(_path: string, defaultValue: T) => defaultValue
+            get: <T>(_path: string, options?: { fallback?: T }) => options?.fallback
         };
 
         const mockMonacoWorkspace = {
             getTextDocument: () => undefined
         } as unknown as MonacoWorkspace;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -344,7 +348,7 @@ describe('FileContentFunction handler', () => {
     let mockRead: () => Promise<unknown>;
     let mockReadStream: () => Promise<unknown>;
     let mockMonacoWorkspace: MonacoWorkspace;
-    let mockPreferenceService: { get: <T>(path: string, defaultValue: T) => T };
+    let mockPreferenceService: { get: <T>(path: string, optionsOrFallback?: { fallback?: T } | T) => T | undefined };
 
     const makeMockStream = (content: string) => {
         const handlers: Record<string, Function> = {};
@@ -402,14 +406,24 @@ describe('FileContentFunction handler', () => {
         } as unknown as FileService;
 
         mockPreferenceService = {
-            get: <T>(_path: string, defaultValue: T) => defaultValue
+            get: <T>(_path: string, optionsOrFallback?: { fallback?: T } | T) => {
+                if (optionsOrFallback === undefined) {
+                    return undefined;
+                }
+                // eslint-disable-next-line no-null/no-null
+                if (typeof optionsOrFallback === 'object' && optionsOrFallback !== null && !Array.isArray(optionsOrFallback) && 'fallback' in optionsOrFallback) {
+                    return (optionsOrFallback as { fallback?: T }).fallback;
+                }
+                return optionsOrFallback as T;
+            }
         };
 
         mockMonacoWorkspace = {
             getTextDocument: () => undefined
         } as unknown as MonacoWorkspace;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -612,7 +626,7 @@ describe('FileContentFunction handler', () => {
 
     it('uses custom preference value for size limit', async () => {
         // Set a very small limit of 1 KB
-        mockPreferenceService.get = <T>(_path: string, _defaultValue: T) => 1 as unknown as T;
+        mockPreferenceService.get = <T>(_path: string, _optionsOrFallback?: { fallback?: T } | T) => 1 as unknown as T;
 
         const content = 'x'.repeat(2 * 1024); // 2 KB
         mockRead = async () => ({ value: content });
@@ -771,10 +785,11 @@ describe('FindFilesByPattern.getArgumentsShortLabel', () => {
         } as unknown as FileService;
 
         const mockPreferenceService = {
-            get: <T>(_path: string, defaultValue: T) => defaultValue
+            get: <T>(_path: string, options?: { fallback?: T }) => options?.fallback
         };
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -866,7 +881,8 @@ describe('FindFilesByPattern.findFiles', () => {
 
         fileSearchService = makeFileSearchService(async () => searchResults);
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(trustAwareReader);
@@ -1016,7 +1032,8 @@ describe('WorkspaceFunctionScope gitignore caching', () => {
                 (path === 'ai-features.workspaceFunctions.considerGitIgnore' ? (true as unknown as T) : defaultValue)
         };
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1085,7 +1102,8 @@ describe('GetWorkspaceFileList resolves the target directory once', () => {
 
         const mockPreferenceService = { get: <T>(_path: string, def: T) => def };
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1148,7 +1166,8 @@ describe('GetWorkspaceDirectoryStructure preserves empty folders', () => {
                 (path === 'ai-features.workspaceFunctions.userExcludes' ? (['node_modules'] as unknown as T) : def)
         };
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1219,7 +1238,8 @@ describe('FileContentFunction external paths', () => {
             onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
         } as unknown as AiConfigurationService;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -1338,6 +1358,7 @@ describe('WorkspaceFunctionScope accessible root contributions', () => {
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger);
         contributedRoots = [];
         contributionFails = false;
         rootQueries = 0;
@@ -1364,7 +1385,7 @@ describe('WorkspaceFunctionScope accessible root contributions', () => {
             }
         };
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue({ get: <T>(_path: string, defaultValue: T) => defaultValue });
         container.bind(MonacoWorkspace).toConstantValue({ getTextDocument: () => undefined } as unknown as MonacoWorkspace);
@@ -1485,7 +1506,8 @@ describe('GetWorkspaceFileList / GetWorkspaceDirectoryStructure with external pa
             onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
         } as unknown as AiConfigurationService;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(trustAwareReader);
@@ -1584,7 +1606,8 @@ describe('FindFilesByPattern with searchRoot', () => {
             onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
         } as unknown as AiConfigurationService;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(trustAwareReader);
@@ -1679,7 +1702,8 @@ describe('WorkspaceFunctionScope path-traversal hardening', () => {
             onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
         } as unknown as AiConfigurationService;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -1843,6 +1867,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger);
     });
 
     describe('getRootMapping', () => {
@@ -1852,7 +1877,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1875,7 +1900,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1890,7 +1915,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
             expect(mapping.get('shared')?.toString()).to.equal('file:///home/user/shared');
         });
 
-        it('uses first-wins for duplicate basenames (sorted by URI)', () => {
+        it('names roots sharing a basename as peers', () => {
             const mockWorkspaceService = {
                 tryGetRoots: () => [
                     { resource: new URI('file:///alice/app') },
@@ -1899,7 +1924,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1908,10 +1933,9 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
             workspaceScope = container.get(WorkspaceFunctionScope);
 
             const mapping = workspaceScope.getRootMapping();
-            // Only one entry for 'app' — the first by URI sort order wins.
-            // The other root is still reachable via resolveRelativePath fallback.
-            expect(mapping.size).to.equal(1);
-            expect(mapping.get('app')?.toString()).to.equal('file:///alice/app');
+            expect(mapping.size).to.equal(2);
+            expect(mapping.get('alice/app')?.toString()).to.equal('file:///alice/app');
+            expect(mapping.get('bob/app')?.toString()).to.equal('file:///bob/app');
         });
     });
 
@@ -1922,7 +1946,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1944,7 +1968,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1965,7 +1989,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -1984,7 +2008,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -2006,7 +2030,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 tryGetRoots: () => rootObjects,
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -2137,38 +2161,41 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
         });
 
         describe('duplicate root basenames', () => {
-            it('round-trips the mapped root correctly', () => {
+            it('names all roots sharing a basename as peers and round-trips each of them', () => {
                 workspaceScope = createScope(['file:///workspace/a/app', 'file:///workspace/b/app']);
                 const mapping = workspaceScope.getRootMapping();
-                expect(mapping.size).to.equal(1);
-                expect(mapping.get('app')?.toString()).to.equal('file:///workspace/a/app');
+                expect(Array.from(mapping.keys())).to.deep.equal(['a/app', 'b/app']);
 
-                // Round-trip for the mapped root
-                const uri = mapping.get('app')!.resolve('src/index.ts');
-                const relPath = workspaceScope.toWorkspaceRelativePath(uri)!;
-                expect(relPath).to.equal('app/src/index.ts');
-                const resolved = workspaceScope.resolveRelativePath(relPath);
-                expect(resolved.toString()).to.equal(uri.toString());
+                for (const [name, rootUri] of mapping) {
+                    const uri = rootUri.resolve('src/index.ts');
+                    const relPath = workspaceScope.toWorkspaceRelativePath(uri)!;
+                    expect(relPath).to.equal(`${name}/src/index.ts`);
+                    expect(workspaceScope.resolveRelativePath(relPath).toString()).to.equal(uri.toString());
+                }
             });
 
-            it('unmapped root returns undefined from toWorkspaceRelativePath', () => {
+            it('rejects the shared basename as ambiguous', () => {
                 workspaceScope = createScope(['file:///workspace/a/app', 'file:///workspace/b/app']);
-                const uri = new URI('file:///workspace/b/app/src/index.ts');
-                const relPath = workspaceScope.toWorkspaceRelativePath(uri);
-                expect(relPath).to.be.undefined;
+                expect(() => workspaceScope.resolveRelativePath('app/src/index.ts')).to.throw(/ambiguous.*a\/app.*b\/app/);
             });
 
-            it('resolves app/path to the mapped root (Phase 1)', () => {
+            it('resolves a longer parent-qualified path (Phase 2)', () => {
                 workspaceScope = createScope(['file:///workspace/a/app', 'file:///workspace/b/app']);
-                // 'app' maps to file:///workspace/a/app (first by URI sort)
-                const result = workspaceScope.resolveRelativePath('app/src/index.ts');
-                expect(result.toString()).to.equal('file:///workspace/a/app/src/index.ts');
+                const result = workspaceScope.resolveRelativePath('workspace/b/app/src/index.ts');
+                expect(result.toString()).to.equal('file:///workspace/b/app/src/index.ts');
+            });
+
+            // The external file change notice names files by a uri when roots share a basename.
+            it('resolves a uri for a root sharing its basename', async () => {
+                workspaceScope = createScope(['file:///workspace/a/app', 'file:///workspace/b/app']);
+                const uri = 'file:///workspace/b/app/src/index.ts';
+                expect((await workspaceScope.resolveAccessiblePath(uri)).toString()).to.equal(uri);
             });
         });
     });
 
     describe('getRootMapping duplicate basename stability', () => {
-        it('assigns the same root to a name regardless of tryGetRoots order', () => {
+        it('assigns the same name to a root regardless of tryGetRoots order', () => {
             // First ordering
             const mockWorkspaceServiceA = {
                 tryGetRoots: () => [
@@ -2178,7 +2205,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceServiceA);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceServiceA));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -2197,7 +2224,8 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container2.bind(WorkspaceService).toConstantValue(mockWorkspaceServiceB);
+            container2.bind(ILogger).to(MockLogger);
+            container2.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceServiceB));
             container2.bind(FileService).toConstantValue({} as FileService);
             container2.bind(PreferenceService).toConstantValue({ get: () => false });
             container2.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -2206,12 +2234,10 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
             const scopeB = container2.get(WorkspaceFunctionScope);
             const mappingB = scopeB.getRootMapping();
 
-            // Both orderings should produce the same winner for 'app'
-            // (first by URI sort order: file:///workspace/a/app)
-            expect(mappingA.size).to.equal(1);
-            expect(mappingB.size).to.equal(1);
-            expect(mappingA.get('app')?.toString()).to.equal(mappingB.get('app')?.toString());
-            expect(mappingA.get('app')?.toString()).to.equal('file:///workspace/a/app');
+            for (const name of ['a/app', 'b/app']) {
+                expect(mappingA.get(name)?.toString()).to.equal(mappingB.get(name)?.toString());
+            }
+            expect(mappingA.get('a/app')?.toString()).to.equal('file:///workspace/a/app');
         });
     });
 
@@ -2225,7 +2251,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -2252,7 +2278,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -2276,7 +2302,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -2300,7 +2326,7 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 onWorkspaceChanged: () => ({ dispose: () => { } })
             } as unknown as WorkspaceService;
 
-            container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
             container.bind(FileService).toConstantValue({} as FileService);
             container.bind(PreferenceService).toConstantValue({ get: () => false });
             container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
@@ -2318,5 +2344,6 @@ describe('WorkspaceFunctionScope Multi-Root Tests', () => {
                 expect(resolved.toString()).to.equal(fileUri.toString());
             }
         });
+
     });
 });

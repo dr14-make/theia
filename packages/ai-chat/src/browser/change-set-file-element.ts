@@ -22,21 +22,22 @@ import { inject, injectable, postConstruct, named } from '@theia/core/shared/inv
 import { EditorPreferences } from '@theia/editor/lib/common/editor-preferences';
 import { FileSystemPreferences } from '@theia/filesystem/lib/common';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { IReference } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle';
-import { TrimTrailingWhitespaceCommand } from '@theia/monaco-editor-core/esm/vs/editor/common/commands/trimTrailingWhitespaceCommand';
-import { Selection } from '@theia/monaco-editor-core/esm/vs/editor/common/core/selection';
-import { CommandExecutor } from '@theia/monaco-editor-core/esm/vs/editor/common/cursor/cursor';
-import { formatDocumentWithSelectedProvider, FormattingMode } from '@theia/monaco-editor-core/esm/vs/editor/contrib/format/browser/format';
-import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices';
-import { IInstantiationService } from '@theia/monaco-editor-core/esm/vs/platform/instantiation/common/instantiation';
+import { IReference } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle.js';
+import { TrimTrailingWhitespaceCommand } from '@theia/monaco-editor-core/esm/vs/editor/common/commands/trimTrailingWhitespaceCommand.js';
+import { Selection } from '@theia/monaco-editor-core/esm/vs/editor/common/core/selection.js';
+import { CommandExecutor } from '@theia/monaco-editor-core/esm/vs/editor/common/cursor/cursor.js';
+import { formatDocumentWithSelectedProvider, FormattingMode } from '@theia/monaco-editor-core/esm/vs/editor/contrib/format/browser/format.js';
+import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
+import { IInstantiationService } from '@theia/monaco-editor-core/esm/vs/platform/instantiation/common/instantiation.js';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { insertFinalNewline } from '@theia/monaco/lib/browser/monaco-utilities';
 import { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
-import { ChangeSetElement } from '../common';
-import { SerializableChangeSetElement } from '../common/chat-model-serialization';
-import { createChangeSetFileUri } from './change-set-file-resource';
-import { ChangeSetFileService } from './change-set-file-service';
+import { ChangeSetElement } from '../common/index.js';
+import { FileReadTracker } from '../common/file-read-tracker.js';
+import { SerializableChangeSetElement } from '../common/chat-model-serialization.js';
+import { createChangeSetFileUri } from './change-set-file-resource.js';
+import { ChangeSetFileService } from './change-set-file-service.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { MonacoCodeActionService } from '@theia/monaco/lib/browser';
 
@@ -105,6 +106,9 @@ export class ChangeSetFileElement implements ChangeSetElement {
     protected readonly logger: ILogger;
     @inject(MonacoWorkspace)
     protected readonly monacoWorkspace: MonacoWorkspace;
+
+    @inject(FileReadTracker)
+    protected readonly fileReadTracker: FileReadTracker;
 
     protected readonly toDispose = new DisposableCollection();
     protected _state: ChangeSetElementState;
@@ -303,13 +307,12 @@ export class ChangeSetFileElement implements ChangeSetElement {
         if (this.type === 'delete') {
             await this.changeSetFileService.delete(this.uri);
             this.state = 'applied';
-            this.changeSetFileService.closeDiff(this.readOnlyUri);
-            return;
+        } else {
+            await this.applyChangesWithMonaco(contents);
         }
-
-        // Load Monaco model for the base file URI and apply changes
-        await this.applyChangesWithMonaco(contents);
         this.changeSetFileService.closeDiff(this.readOnlyUri);
+        // Re-snapshot so the agent's own write is not reported back as external, reading because code actions and formatting on save alter the target state.
+        await this.fileReadTracker.recordRead(this.elementProps.chatSessionId, this.uri);
     }
 
     async writeChanges(contents?: string): Promise<void> {

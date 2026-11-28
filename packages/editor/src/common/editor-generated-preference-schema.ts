@@ -17,7 +17,7 @@
 import { isOSX, isWindows, nls } from '@theia/core';
 import { PreferenceSchema, PreferenceScope } from '@theia/core/lib/common/preferences';
 
-/* eslint-disable @typescript-eslint/quotes,max-len,no-null/no-null */
+/* eslint-disable @stylistic/quotes,max-len,no-null/no-null */
 
 /**
  * Please do not modify this file by hand. It should be generated automatically
@@ -1667,10 +1667,10 @@ export const editorGeneratedPreferenceProperties: PreferenceSchema['properties']
     },
     "editor.multiCursorPaste": {
         "markdownEnumDescriptions": [
-            nls.localizeByDefault("Each cursor pastes a single line of the text."),
+            nls.localize("theia/editor/editor.multiCursorPaste/spread", "Each cursor pastes a single line of the text."),
             nls.localizeByDefault("Each cursor pastes the full text.")
         ],
-        "markdownDescription": nls.localizeByDefault("Controls pasting when the line count of the pasted text matches the cursor count."),
+        "markdownDescription": nls.localize("theia/editor/editor.multiCursorPaste/description", "Controls pasting when the line count of the pasted text matches the cursor count."),
         "type": "string",
         "enum": [
             "spread",

@@ -39,12 +39,14 @@ import {
 } from '@theia/core/lib/browser';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
-import { TERMINAL_WIDGET_FACTORY_ID, TerminalWidgetFactoryOptions, TerminalWidgetImpl, nextTerminalCreationToken } from './terminal-widget-impl';
-import { TerminalService } from './base/terminal-service';
-import { TerminalWidgetOptions, TerminalWidget } from './base/terminal-widget';
-import { ContributedTerminalProfileStore, NULL_PROFILE, TerminalProfile, TerminalProfileService, TerminalProfileStore, UserTerminalProfileStore } from './terminal-profile-service';
+import { TERMINAL_WIDGET_FACTORY_ID, TerminalWidgetFactoryOptions, TerminalWidgetImpl, nextTerminalCreationToken } from './terminal-widget-impl.js';
+import { TerminalService } from './base/terminal-service.js';
+import { TerminalWidgetOptions, TerminalWidget } from './base/terminal-widget.js';
+import {
+    ContributedTerminalProfileStore, NULL_PROFILE, TerminalProfile, TerminalProfileService, TerminalProfileStore, UserTerminalProfileStore
+} from './terminal-profile-service.js';
 import { UriAwareCommandHandler } from '@theia/core/lib/common/uri-command-handler';
-import { ShellTerminalServerProxy } from '../common/shell-terminal-protocol';
+import { ShellTerminalServerProxy } from '../common/shell-terminal-protocol.js';
 import URI from '@theia/core/lib/common/uri';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
@@ -52,15 +54,16 @@ import { ColorContribution } from '@theia/core/lib/browser/color-application-con
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileStat } from '@theia/filesystem/lib/common/files';
-import { TerminalCopyOnSelectionHandler } from './terminal-copy-on-selection-handler';
-import { TerminalWatcher } from '../common/terminal-watcher';
+import { TerminalCopyOnSelectionHandler } from './terminal-copy-on-selection-handler.js';
+import { TerminalWatcher } from '../common/terminal-watcher.js';
 import { nls } from '@theia/core/lib/common/nls';
-import { Profiles, terminalAnsiColorMap, TerminalPreferences } from '../common/terminal-preferences';
-import { ShellTerminalProfile } from './shell-terminal-profile';
+import { Profiles, terminalAnsiColorMap, TerminalPreferences } from '../common/terminal-preferences.js';
+import { ShellTerminalProfile } from './shell-terminal-profile.js';
 import { VariableResolverService } from '@theia/variable-resolver/lib/browser';
 import { Color } from '@theia/core/lib/common/color';
-import { ContributionProvider } from '@theia/core';
-import { TerminalCreationHandler } from './terminal-creation-handler';
+import { ContributionProvider, ILogger } from '@theia/core';
+import { Path } from '@theia/core/lib/common/path';
+import { TerminalCreationHandler } from './terminal-creation-handler.js';
 
 export namespace TerminalMenus {
     export const TERMINAL = [...MAIN_MENU_BAR, '7_terminal'];
@@ -91,6 +94,11 @@ export namespace TerminalCommands {
         category: TERMINAL_CATEGORY,
         label: 'Create New Integrated Terminal from a Profile'
     }, undefined, TERMINAL_CATEGORY_KEY);
+    export const PROFILE_SPLIT = Command.toDefaultLocalizedCommand({
+        id: 'terminal:split:profile',
+        category: TERMINAL_CATEGORY,
+        label: 'Split Terminal with Profile'
+    });
     export const PROFILE_DEFAULT = Command.toLocalizedCommand({
         id: 'terminal:profile:default',
         category: TERMINAL_CATEGORY,
@@ -252,6 +260,9 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
     @inject(ContributionProvider) @named(TerminalCreationHandler)
     protected readonly terminalCreationHandlers: ContributionProvider<TerminalCreationHandler>;
 
+    @inject(ILogger) @named('terminal:TerminalFrontendContribution')
+    protected readonly logger: ILogger;
+
     @postConstruct()
     protected init(): void {
         this.shell.onDidChangeCurrentWidget(() => this.updateCurrentTerminal());
@@ -336,12 +347,14 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
         }
         try {
             const termWidget = await this.newTerminal({});
-            await termWidget.start();
             // Use shell.addWidget directly (not this.open()) to add the terminal
             // to the bottom panel without expanding it on startup.
             this.shell.addWidget(termWidget, { area: 'bottom' });
+            // The backend starts the terminal's process once the login shell environment is known;
+            // the layout does not wait for that.
+            termWidget.start().catch(error => this.logger.error('Failed to start the terminal of the default layout', error));
         } catch (error) {
-            console.error('Failed to initialize terminal in default layout', error);
+            this.logger.error('Failed to initialize terminal in default layout', error);
         }
     }
 
@@ -351,14 +364,15 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
                 shellPath: await this.resolveShellPath([
                     '${env:windir}\\Sysnative\\cmd.exe',
                     '${env:windir}\\System32\\cmd.exe'
-                ])!
+                ])
             }));
         } else {
+            const shellPath = await this.resolveShellPath('${env:SHELL}');
             this.contributedProfileStore.registerTerminalProfile('SHELL', new ShellTerminalProfile(this, {
-                shellPath: await this.resolveShellPath('${SHELL}')!,
+                shellPath,
                 shellArgs: ['-l'],
                 iconClass: 'codicon codicon-terminal'
-            }));
+            }, shellPath ? new Path(shellPath).base : undefined));
         }
 
         // contribute default profiles based on legacy preferences
@@ -587,12 +601,26 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
         });
 
         commands.registerCommand(TerminalCommands.PROFILE_NEW, {
-            execute: async () => {
-                const profile = await this.selectTerminalProfile(nls.localize('theia/terminal/selectProfile', 'Select a profile for the new terminal'));
+            execute: async (profileId?: unknown) => {
+                const profile = await this.getOrSelectTerminalProfile(profileId,
+                    nls.localize('theia/terminal/selectProfile', 'Select a profile for the new terminal'));
                 if (!profile) {
                     return;
                 }
-                this.openTerminal(undefined, profile[1]);
+                this.openTerminal(undefined, profile);
+            }
+        });
+
+        commands.registerCommand(TerminalCommands.PROFILE_SPLIT, {
+            execute: async (profileId?: unknown) => {
+                const profile = await this.getOrSelectTerminalProfile(profileId,
+                    nls.localize('theia/terminal/selectSplitProfile', 'Select a profile for the split terminal'));
+                if (!profile) {
+                    return;
+                }
+                // Like VS Code, split the active terminal even if it doesn't have the focus, e.g. one revealed by an extension.
+                const ref = this.currentTerminal ?? this.lastUsedTerminal;
+                await this.openTerminal(ref ? { ref, mode: 'split-right' } : undefined, profile);
             }
         });
 
@@ -951,10 +979,12 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
         // letting the keystroke reach xterm's native paste event. That avoids the permission-gated
         // Clipboard API (navigator.clipboard.readText) that the PASTE_TERMINAL command requires, while
         // preserving bracketed paste. terminal.enablePaste is enforced in TerminalWidgetImpl.customKeyHandler.
+        // displayFor still shows the key as the accelerator of the Paste context menu item.
         keybindings.registerKeybinding({
             command: KeybindingRegistry.PASSTHROUGH_PSEUDO_COMMAND,
             keybinding: 'ctrlcmd+v',
-            when: 'terminalFocus'
+            when: 'terminalFocus',
+            displayFor: TerminalCommands.PASTE_TERMINAL.id
         });
         keybindings.registerKeybinding({
             command: TerminalCommands.COPY_TERMINAL_SELECTION.id,
@@ -1008,10 +1038,10 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
     }
 
     async newTerminal(options: TerminalWidgetOptions): Promise<TerminalWidget> {
-        const widget = <TerminalWidget>await this.widgetManager.getOrCreateWidget(TERMINAL_WIDGET_FACTORY_ID, <TerminalWidgetFactoryOptions>{
+        const widget = await this.widgetManager.getOrCreateWidget(TERMINAL_WIDGET_FACTORY_ID, <TerminalWidgetFactoryOptions>{
             created: nextTerminalCreationToken(),
             ...options
-        });
+        }) as TerminalWidget;
         return widget;
     }
 
@@ -1053,15 +1083,31 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
                 resolve(undefined);
             } else {
                 const items = profiles.map(([id, profile]) => ({
-                    label: id,
+                    label: profile.label ?? id,
+                    id,
                     profile
                 }));
                 const selectedItem = await this.quickInputService?.showQuickPick(items, {
                     placeholder
                 });
-                resolve(selectedItem ? [selectedItem.label, selectedItem.profile] : undefined);
+                resolve(selectedItem ? [selectedItem.id, selectedItem.profile] : undefined);
             }
         });
+    }
+
+    /**
+     * Returns the profile with the given ID if `profileId` is a string, otherwise lets the user select a profile.
+     * Command handlers may be called with other arguments, e.g. the widget when executed from a menu.
+     */
+    protected async getOrSelectTerminalProfile(profileId: unknown, placeholder: string): Promise<TerminalProfile | undefined> {
+        if (typeof profileId === 'string') {
+            const profile = this.profileService.getProfile(profileId);
+            if (!profile) {
+                throw new Error(`Could not find terminal profile '${profileId}'`);
+            }
+            return profile;
+        }
+        return (await this.selectTerminalProfile(placeholder))?.[1];
     }
 
     protected async splitTerminal(referenceTerminal?: TerminalWidget): Promise<void> {
@@ -1090,7 +1136,9 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
             }
         }
 
-        const termWidget = await profile?.start();
+        // Profiles contributed by extensions may show the terminal before it is returned, so a split is passed as its location.
+        const location = options?.mode?.startsWith('split-') && options.ref instanceof TerminalWidget ? { parentTerminal: options.ref.id } : undefined;
+        const termWidget = await profile?.start({ location });
         if (!!termWidget) {
             this.open(termWidget, { widgetOptions: options });
         }

@@ -18,14 +18,14 @@ import { AIVariableContext, AIVariableResolutionRequest, PromptText } from '@the
 import { AIVariableCompletionContext, AIVariableDropResult, FrontendVariableContribution, FrontendVariableService } from '@theia/ai-core/lib/browser';
 import { FILE_VARIABLE } from '@theia/ai-core/lib/browser/file-variable-contribution';
 import { CancellationToken, ILogger, nls, QuickInputService, QuickPickItemOrSeparator, URI } from '@theia/core';
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
 import * as monaco from '@theia/monaco-editor-core';
 import { FileQuickPickItem, QuickFileSelectService } from '@theia/file-search/lib/browser/quick-file-select-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { VARIABLE_ADD_CONTEXT_COMMAND } from './ai-chat-frontend-contribution';
-import { IMAGE_CONTEXT_VARIABLE, ImageContextVariable } from '../common/image-context-variable';
-import { fileToBase64, getMimeTypeFromExtension } from './image-file-utils';
+import { VARIABLE_ADD_CONTEXT_COMMAND } from './ai-chat-frontend-contribution.js';
+import { IMAGE_CONTEXT_VARIABLE, ImageContextVariable } from '../common/image-context-variable.js';
+import { fileToBase64, getMimeTypeFromExtension } from './image-file-utils.js';
 import { ApplicationShell, codiconArray, LabelProvider } from '@theia/core/lib/browser';
 import { NavigationLocationService } from '@theia/editor/lib/browser/navigation/navigation-location-service';
 import * as fuzzy from '@theia/core/shared/fuzzy';
@@ -51,7 +51,7 @@ export class FileChatVariableContribution implements FrontendVariableContributio
     @inject(QuickFileSelectService)
     protected readonly quickFileSelectService: QuickFileSelectService;
 
-    @inject(ILogger)
+    @inject(ILogger) @named('ai-chat:FileChatVariableContribution')
     protected readonly logger: ILogger;
 
     @inject(ApplicationShell)

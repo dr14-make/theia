@@ -44,8 +44,8 @@ import {
     ProgressContentData,
     ErrorContentData,
     QuestionContentData
-} from './chat-model';
-import { SerializableChatResponseContentData } from './chat-model-serialization';
+} from './chat-model.js';
+import { SerializableChatResponseContentData } from './chat-model-serialization.js';
 import { createToolCallError } from '@theia/ai-core/lib/common/language-model';
 import { ContributionProvider, ILogger, MaybePromise } from '@theia/core';
 
@@ -194,7 +194,7 @@ export class ChatContentDeserializerRegistryImpl implements ChatContentDeseriali
     @inject(ContributionProvider) @named(ChatContentDeserializerContribution)
     protected readonly deserializerContributions: ContributionProvider<ChatContentDeserializerContribution>;
 
-    @inject(ILogger) @named('ChatContentDeserializerRegistry')
+    @inject(ILogger) @named('ai-chat:ChatContentDeserializerRegistryImpl')
     protected readonly logger: ILogger;
 
     /**
